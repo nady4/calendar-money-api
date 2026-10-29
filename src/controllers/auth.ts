@@ -58,8 +58,8 @@ const register = async (req: Request, res: Response) => {
       user,
     });
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      const errors = error.errors.map((e) => e.message).join(", ");
+      if (error instanceof z.ZodError) {
+      const errors = error.issues.map((e) => e.message).join(", ");
       console.log("\nValidation error on registration 🚫:", errors);
       return res.status(400).json(errors);
     }
