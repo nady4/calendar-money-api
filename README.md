@@ -23,6 +23,8 @@ Full-stack cash flow management web application built with React, Vite, TypeScri
 - **Register** — `POST /register` validates username (3–20 chars), email (RFC format) and password (≥ 8 chars, must contain letters and digits) with **Zod**, hashes the password with **bcrypt** (10 rounds) and creates the user with a default set of categories plus a year+ of demo transactions (recurring monthly series like salary / rent / utilities, variable expenses, and one-off big-ticket items). Returns `{ success: true, user }` — no token is issued; call `/login` to obtain one.
 - **Login** — `POST /login` looks up the user by username, compares the password with bcrypt and signs a **JWT** (`{ id, username }`) with a 7-day expiry. The token is what the frontend stores and sends as `Authorization: Bearer <token>`.
 - **Logout** — `POST /logout` clears the legacy `user` and `token` cookies. JWT-based stateless logout is handled client-side.
+- **Forgot password** — `POST /forgot-password` accepts `{ email }` and always responds with the same generic message so accounts cannot be enumerated. When the email matches a user, a single-use token is generated, only its SHA-256 hash is stored on the user (`passwordResetTokenHash` + `passwordResetExpiresAt`), and an email with `${FRONTEND_URL}/reset-password?token=…` is sent through **Resend**. Configure `RESEND_API_KEY`, `MAIL_FROM` and `FRONTEND_URL`; the link lifetime defaults to 60 minutes (`PASSWORD_RESET_TTL_MINUTES`). A failed send clears the token instead of leaving it dangling.
+- **Reset password** — `POST /reset-password` accepts `{ token, password }` (same strength rules as registration), looks up the user by the hashed token and a non-expired `passwordResetExpiresAt`, re-hashes the password with bcrypt, clears the reset fields and bumps `updatedAt`. Invalid/expired tokens return `400`.
 - **Token verification** — `verifyToken` middleware reads `Authorization: Bearer …`, checks the secret (`JWT_SECRET` or `JWT_KEY`) and rejects with 401 / 403 / 500 depending on the failure mode. If the route has a `:userId` param, the token's `id` must match it — no cross-user access.
 
 ### 👤 Users
@@ -77,6 +79,7 @@ Full-stack cash flow management web application built with React, Vite, TypeScri
 | CORS                | `cors`                                      |
 | File uploads        | `multer` (memory storage, 10 MB cap)      |
 | BYOK encryption     | Node `crypto` (AES-256-GCM)               |
+| Transactional email | `resend` (password reset links)           |
 | Env loading         | `process.loadEnvFile()` (Node 20.6+ built-in) |
 | Dev runner          | `ts-node-dev` (live reload)               |
 | Misc                | `uuid` for group ids                      |
@@ -232,6 +235,12 @@ VISION_MODEL=vision-model-id
 # VISION_API_MAX_BYTES=10485760   # reject uploads larger than 10 MB (default)
 # SCAN_DAILY_LIMIT=10             # per-user scans / UTC day when using the server key (default 10)
 # SCAN_MONTHLY_LIMIT=100          # per-user scans / UTC month when using the server key (default 100)
+
+# 📧 Password reset email (Resend)
+RESEND_API_KEY=re_...
+MAIL_FROM=Calendar Money <no-reply@yourdomain.com>
+FRONTEND_URL=https://calendar-money.example.com
+# PASSWORD_RESET_TTL_MINUTES=60
 
 # 🚀 Set to "production" on Render — enables the self-ping loop.
 NODE_ENV=production

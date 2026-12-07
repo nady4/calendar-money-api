@@ -40,6 +40,16 @@ const userSchema = new mongoose.Schema({
     iv: { type: String, default: null },
     authTag: { type: String, default: null },
   },
+  passwordResetTokenHash: {
+    type: String,
+    default: null,
+    select: false,
+  },
+  passwordResetExpiresAt: {
+    type: Date,
+    default: null,
+    select: false,
+  },
   createdAt: {
     type: Date,
     default: Date.now,

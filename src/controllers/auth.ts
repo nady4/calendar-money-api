@@ -2,12 +2,21 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import User from "../models/User";
+import { sendPasswordResetEmail } from "../util/email";
 import {
   insertDefaultCategories,
   insertDefaultTransactions,
 } from "../util/defaultData";
+
+const passwordSchema = z
+  .string()
+  .min(8, { message: "Password must be at least 8 characters long" })
+  .regex(/(?=.*[a-zA-Z])(?=.*\d)/, {
+    message: "Password must contain at least one letter and one number",
+  });
 
 const registrationSchema = z.object({
   username: z
@@ -15,13 +24,31 @@ const registrationSchema = z.object({
     .min(3, { message: "Username must be at least 3 characters long" })
     .max(20, { message: "Username must be at most 20 characters long" }),
   email: z.string().email({ message: "Invalid email format" }),
-  password: z
-    .string()
-    .min(8, { message: "Password must be at least 8 characters long" })
-    .regex(/(?=.*[a-zA-Z])(?=.*\d)/, {
-      message: "Password must contain at least one letter and one number",
-    }),
+  password: passwordSchema,
 });
+
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email({ message: "Invalid email format" }),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(1, { message: "Reset token is required" }),
+  password: passwordSchema,
+});
+
+const RESET_TOKEN_TTL_MINUTES = (() => {
+  const parsed = Number(process.env.PASSWORD_RESET_TTL_MINUTES);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
+})();
+
+const hashResetToken = (token: string): string =>
+  crypto.createHash("sha256").update(token).digest("hex");
+
+const escapeRegex = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const FORGOT_PASSWORD_MESSAGE =
+  "If an account with that email exists, a password reset link has been sent.";
 
 const register = async (req: Request, res: Response) => {
   try {
@@ -121,4 +148,96 @@ const logout = (req: Request, res: Response) => {
   }
 };
 
-export { register, login, logout };
+const forgotPassword = async (req: Request, res: Response) => {
+  try {
+    const { email } = forgotPasswordSchema.parse(req.body);
+    const user = await User.findOne({
+      email: { $regex: new RegExp(`^${escapeRegex(email)}$`, "i") },
+    });
+
+    if (!user) {
+      console.log("\nPassword reset requested for unknown email 🚫");
+      return res.status(200).json({
+        success: true,
+        message: FORGOT_PASSWORD_MESSAGE,
+      });
+    }
+
+    const token = crypto.randomBytes(32).toString("hex");
+    user.passwordResetTokenHash = hashResetToken(token);
+    user.passwordResetExpiresAt = new Date(
+      Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000
+    );
+    await user.save();
+
+    try {
+      await sendPasswordResetEmail({
+        to: user.email,
+        username: user.username,
+        token,
+        expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
+      });
+      console.log(`\nPassword reset email sent to ${user.email} ✅`);
+    } catch (emailError) {
+      user.passwordResetTokenHash = null;
+      user.passwordResetExpiresAt = null;
+      await user.save();
+      console.error("Error sending password reset email:", emailError);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: FORGOT_PASSWORD_MESSAGE,
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const errors = error.issues.map((e) => e.message).join(", ");
+      console.log("\nValidation error on forgot password 🚫:", errors);
+      return res.status(400).json(errors);
+    }
+
+    console.error("\nUnexpected error on forgot password:", error);
+    return res.status(500).json("An unexpected error occurred 🚫");
+  }
+};
+
+const resetPassword = async (req: Request, res: Response) => {
+  try {
+    const { token, password } = resetPasswordSchema.parse(req.body);
+    const user = await User.findOne({
+      passwordResetTokenHash: hashResetToken(token),
+      passwordResetExpiresAt: { $gt: new Date() },
+    });
+
+    if (!user) {
+      console.log("\nInvalid or expired password reset token 🚫");
+      return res.status(400).json({
+        success: false,
+        error: "Invalid or expired reset token",
+      });
+    }
+
+    user.password = bcrypt.hashSync(password, 10);
+    user.passwordResetTokenHash = null;
+    user.passwordResetExpiresAt = null;
+    user.updatedAt = new Date();
+    await user.save();
+
+    console.log(`\nPassword reset successfully for ${user.username} ✅`);
+    return res.status(200).json({
+      success: true,
+      message: "Password has been reset successfully ✅",
+    });
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const errors = error.issues.map((e) => e.message).join(", ");
+      console.log("\nValidation error on reset password 🚫:", errors);
+      return res.status(400).json(errors);
+    }
+
+    console.error("\nUnexpected error on reset password:", error);
+    return res.status(500).json("An unexpected error occurred 🚫");
+  }
+};
+
+export { register, login, logout, forgotPassword, resetPassword };
