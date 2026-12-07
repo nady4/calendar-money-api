@@ -10,6 +10,10 @@ const userSchema = new mongoose.Schema({
     required: true,
     unique: true,
   },
+  emailVerified: {
+    type: Boolean,
+    default: false,
+  },
   password: {
     type: String,
     required: true,
@@ -46,6 +50,16 @@ const userSchema = new mongoose.Schema({
     select: false,
   },
   passwordResetExpiresAt: {
+    type: Date,
+    default: null,
+    select: false,
+  },
+  emailVerificationTokenHash: {
+    type: String,
+    default: null,
+    select: false,
+  },
+  emailVerificationExpiresAt: {
     type: Date,
     default: null,
     select: false,

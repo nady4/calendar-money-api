@@ -7,7 +7,8 @@
     "build": "pnpm install && tsc",
     "start": "node dist/index.js",
     "seed": "ts-node src/scripts/seedUser.ts",
-    "reset-quota": "ts-node src/scripts/resetScanQuota.ts"
+    "reset-quota": "ts-node src/scripts/resetScanQuota.ts",
+    "migrate-email-verified": "ts-node src/scripts/markExistingUsersVerified.ts"
   },
   "keywords": [],
   "author": "",

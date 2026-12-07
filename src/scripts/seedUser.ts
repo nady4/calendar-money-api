@@ -82,6 +82,7 @@ async function main() {
     username: USERNAME,
     email: EMAIL,
     password: hash,
+    emailVerified: true,
     categories: categoryIds,
     scanUsage: {
       day: "",

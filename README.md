@@ -20,8 +20,10 @@ Full-stack cash flow management web application built with React, Vite, TypeScri
 
 ### 🔐 Auth
 
-- **Register** — `POST /register` validates username (3–20 chars), email (RFC format) and password (≥ 8 chars, must contain letters and digits) with **Zod**, hashes the password with **bcrypt** (10 rounds) and creates the user with a default set of categories plus a year+ of demo transactions (recurring monthly series like salary / rent / utilities, variable expenses, and one-off big-ticket items). Returns `{ success: true, user }` — no token is issued; call `/login` to obtain one.
-- **Login** — `POST /login` looks up the user by username, compares the password with bcrypt and signs a **JWT** (`{ id, username }`) with a 7-day expiry. The token is what the frontend stores and sends as `Authorization: Bearer <token>`.
+- **Register** — `POST /register` validates username (3–20 chars), email (RFC format) and password (≥ 8 chars, must contain letters and digits) with **Zod**, hashes the password with **bcrypt** (10 rounds) and creates the user with a default set of categories plus a year+ of demo transactions (recurring monthly series like salary / rent / utilities, variable expenses, and one-off big-ticket items). The account starts with `emailVerified: false`; a single-use verification token is generated, only its SHA-256 hash is stored (`emailVerificationTokenHash` + `emailVerificationExpiresAt`), and a Resend email links to `${FRONTEND_URL}/verify-email?token=…`. Returns `{ success: true, emailVerificationSent, user }` — no token is issued; call `/login` after verifying to obtain one.
+- **Login** — `POST /login` looks up the user by username, compares the password with bcrypt and signs a **JWT** (`{ id, username }`) with a 7-day expiry. The token is what the frontend stores and sends as `Authorization: Bearer <token>`. Unverified accounts get `403 { error: "Email not verified", message }` instead of a token.
+- **Verify email** — `POST /verify-email` accepts `{ token }`, finds the user by token hash + non-expired `emailVerificationExpiresAt`, sets `emailVerified: true`, clears the verification fields and bumps `updatedAt`. Invalid/expired/reused tokens return `400`. The link lifetime defaults to 24 hours (`EMAIL_VERIFICATION_TTL_MINUTES`).
+- **Resend verification** — `POST /resend-verification` accepts `{ email }` and always returns a generic message (no enumeration). If the user exists and is not verified, it issues a fresh token and re-sends the email.
 - **Logout** — `POST /logout` clears the legacy `user` and `token` cookies. JWT-based stateless logout is handled client-side.
 - **Forgot password** — `POST /forgot-password` accepts `{ email }` and always responds with the same generic message so accounts cannot be enumerated. When the email matches a user, a single-use token is generated, only its SHA-256 hash is stored on the user (`passwordResetTokenHash` + `passwordResetExpiresAt`), and an email with `${FRONTEND_URL}/reset-password?token=…` is sent through **Resend**. Configure `RESEND_API_KEY`, `MAIL_FROM` and `FRONTEND_URL`; the link lifetime defaults to 60 minutes (`PASSWORD_RESET_TTL_MINUTES`). A failed send clears the token instead of leaving it dangling.
 - **Reset password** — `POST /reset-password` accepts `{ token, password }` (same strength rules as registration), looks up the user by the hashed token and a non-expired `passwordResetExpiresAt`, re-hashes the password with bcrypt, clears the reset fields and bumps `updatedAt`. Invalid/expired tokens return `400`.
@@ -119,7 +121,8 @@ calendar-money-api/
 │   │   └── selfPing.ts         # Keep-alive for free-tier hosts
 │   └── scripts/
 │       ├── seedUser.ts         # CLI: `pnpm run seed` — create a demo user (--keep to skip wipe)
-│       └── resetScanQuota.ts   # CLI: `pnpm run reset-quota` — zero scan counters on the seed user
+│       ├── resetScanQuota.ts   # CLI: `pnpm run reset-quota` — zero scan counters on the seed user
+│       └── markExistingUsersVerified.ts # CLI: `pnpm run migrate-email-verified` — grandfather pre-verification accounts
 ├── src/assets/docs/            # README screenshots
 └── package.json
 ```
@@ -241,6 +244,7 @@ RESEND_API_KEY=re_...
 MAIL_FROM=Calendar Money <no-reply@yourdomain.com>
 FRONTEND_URL=https://calendar-money.example.com
 # PASSWORD_RESET_TTL_MINUTES=60
+# EMAIL_VERIFICATION_TTL_MINUTES=1440
 
 # 🚀 Set to "production" on Render — enables the self-ping loop.
 NODE_ENV=production
@@ -289,6 +293,7 @@ Creates a user (`nady4` / `dev@nady4.com`, password `nady4`) you can log into fr
 | `pnpm start`                 | Run the compiled server                                                                              |
 | `pnpm run seed`              | Insert / re-insert the demo user (`nady4` / `dev@nady4.com`, password `nady4`) with default categories and transactions. Pass `-- --keep` to skip the wipe step (and just reset the scan quota). |
 | `pnpm run reset-quota`       | Zero the scan counters on the seeded demo user without touching transactions / categories.           |
+| `pnpm run migrate-email-verified` | One-off migration: mark accounts created before email confirmation existed as verified.          |
 
 <br>
 

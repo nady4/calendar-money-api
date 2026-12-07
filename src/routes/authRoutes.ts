@@ -5,6 +5,8 @@ import {
   logout,
   forgotPassword,
   resetPassword,
+  verifyEmail,
+  resendVerification,
 } from "../controllers/auth";
 
 const router = Router();
@@ -27,6 +29,14 @@ router.post("/forgot-password", (req, res) => {
 
 router.post("/reset-password", (req, res) => {
   resetPassword(req, res);
+});
+
+router.post("/verify-email", (req, res) => {
+  verifyEmail(req, res);
+});
+
+router.post("/resend-verification", (req, res) => {
+  resendVerification(req, res);
 });
 
 export default router;
