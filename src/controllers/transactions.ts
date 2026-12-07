@@ -6,10 +6,25 @@ import Category from "../models/Category";
 import { v4 as uuidv4 } from "uuid";
 
 const REPEAT_LIMIT = 12;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const getRepeatStep = (repeats: unknown): "weekly" | "monthly" | null => {
   if (repeats === "weekly" || repeats === "monthly") return repeats;
   return null;
+};
+
+const utcDayNumber = (value: Date | string): number => {
+  const date = new Date(value);
+  return (
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) /
+    MS_PER_DAY
+  );
+};
+
+const addUtcDays = (value: Date | string, days: number): Date => {
+  const date = new Date(value);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date;
 };
 
 const createTransaction = async (req: Request, res: Response) => {
@@ -28,34 +43,7 @@ const createTransaction = async (req: Request, res: Response) => {
     });
 
     await transaction.save();
-
-    const updatedUser = await User.findOneAndUpdate(
-      { _id: userId },
-      {
-        $push: { transactions: transaction._id },
-        updatedAt: new Date(),
-      },
-      {
-        new: true,
-        runValidators: true,
-      }
-    )
-      .populate("categories")
-      .populate({
-        path: "transactions",
-        model: "Transaction",
-        populate: {
-          path: "category",
-          model: "Category",
-        },
-      });
-
-    if (!updatedUser) {
-      return res.status(404).json({
-        success: false,
-        error: "User not found",
-      });
-    }
+    const transactionIds: mongoose.Types.ObjectId[] = [transaction._id];
 
     if (repeatMode && group) {
       const base = new Date(date);
@@ -74,9 +62,37 @@ const createTransaction = async (req: Request, res: Response) => {
           group,
         });
         const savedTransaction = await newTransaction.save();
-        updatedUser.transactions.push(savedTransaction._id);
+        transactionIds.push(savedTransaction._id);
       }
-      await updatedUser.save();
+    }
+
+    const updatedUser = await User.findOneAndUpdate(
+      { _id: userId },
+      {
+        $push: { transactions: { $each: transactionIds } },
+        $set: { updatedAt: new Date() },
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    )
+      .populate("categories")
+      .populate({
+        path: "transactions",
+        model: "Transaction",
+        populate: {
+          path: "category",
+          model: "Category",
+        },
+      });
+
+    if (!updatedUser) {
+      await Transaction.deleteMany({ _id: { $in: transactionIds } });
+      return res.status(404).json({
+        success: false,
+        error: "User not found",
+      });
     }
 
     return res.status(200).json({
@@ -94,7 +110,16 @@ const createTransaction = async (req: Request, res: Response) => {
 
 const updateTransaction = async (req: Request, res: Response) => {
   try {
-    const { id, date, amount, description, category, group } = req.body;
+    const { id, date, amount, description, category } = req.body;
+
+    const existingTransaction = await Transaction.findById(id);
+
+    if (!existingTransaction) {
+      return res.status(404).json({
+        success: false,
+        error: "Transaction not found",
+      });
+    }
 
     const updatedTransaction = await Transaction.findOneAndUpdate(
       { _id: id },
@@ -117,16 +142,39 @@ const updateTransaction = async (req: Request, res: Response) => {
       });
     }
 
-    if (group) {
-      await Transaction.updateMany(
-        { group: group },
-        {
-          date,
-          amount,
-          description,
-          category,
-        }
-      );
+    const group = existingTransaction.group;
+    const applyToFuture = req.body.applyToFuture !== false;
+
+    if (group && applyToFuture) {
+      const sharedFields = { amount, description, category };
+      const dayDelta =
+        utcDayNumber(date) - utcDayNumber(existingTransaction.date);
+      const editedDay = utcDayNumber(existingTransaction.date);
+
+      // Only the edited occurrence and everything scheduled after it are
+      // affected; earlier occurrences in the series stay untouched.
+      const siblings = (
+        await Transaction.find({ group, _id: { $ne: id } })
+      ).filter((sibling) => utcDayNumber(sibling.date) >= editedDay);
+
+      if (siblings.length > 0) {
+        await Transaction.bulkWrite(
+          siblings.map((sibling) => ({
+            updateOne: {
+              filter: { _id: sibling._id },
+              update: {
+                $set:
+                  dayDelta === 0
+                    ? sharedFields
+                    : {
+                        ...sharedFields,
+                        date: addUtcDays(sibling.date, dayDelta),
+                      },
+              },
+            },
+          }))
+        );
+      }
     }
 
     const user = await User.findById(req.params.userId)
